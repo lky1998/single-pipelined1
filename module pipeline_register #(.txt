@@ -1,0 +1,81 @@
+module pipeline_register #(
+    parameter int DATA_WIDTH = 32
+) (
+    input  logic                    clk,
+    input  logic                    rst_n,
+    
+    // Input interface
+    input  logic                    in_valid,
+    output logic                    in_ready,
+    input  logic [DATA_WIDTH-1:0]   in_data,
+    
+    // Output interface
+    output logic                    out_valid,
+    input  logic                    out_ready,
+    output logic [DATA_WIDTH-1:0]   out_data
+);
+
+    // Internal storage
+    logic [DATA_WIDTH-1:0] data_reg;
+    logic                  valid_reg;
+    
+    // Handshake logic
+    logic input_fire;   // Input transaction occurs
+    logic output_fire;  // Output transaction occurs
+    
+    assign input_fire  = in_valid & in_ready;
+    assign output_fire = out_valid & out_ready;
+    
+    // Ready generation: Ready to accept new data when:
+    // 1. Pipeline stage is empty (not valid), OR
+    // 2. Pipeline stage is being drained (output transaction occurring)
+    assign in_ready = ~valid_reg | output_fire;
+    
+    // Output assignments
+    assign out_valid = valid_reg;
+    assign out_data  = data_reg;
+    
+    // Sequential logic
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (~rst_n) begin
+            valid_reg <= 1'b0;
+            data_reg  <= '0;
+        end else begin
+            // Update valid flag
+            if (input_fire & ~output_fire) begin
+                // Input transaction without output transaction - stage becomes valid
+                valid_reg <= 1'b1;
+            end else if (~input_fire & output_fire) begin
+                // Output transaction without input transaction - stage becomes empty
+                valid_reg <= 1'b0;
+            end
+            // If both or neither occur, valid_reg remains unchanged
+            
+            // Update data register
+            if (input_fire) begin
+                data_reg <= in_data;
+            end
+        end
+    end
+
+    // Assertions for verification (optional, can be removed for synthesis)
+    `ifdef SIMULATION
+        // Check that we never lose data
+        property no_data_loss;
+            @(posedge clk) disable iff (~rst_n)
+            (in_valid & ~in_ready) |=> (in_valid & (in_data == $past(in_data)));
+        endproperty
+        
+        // Check that we never duplicate data
+        property no_data_duplication;
+            @(posedge clk) disable iff (~rst_n)
+            (out_valid & ~out_ready) |=> (out_valid & (out_data == $past(out_data)));
+        endproperty
+        
+        assert property (no_data_loss) else $error("Data loss detected!");
+        assert property (no_data_duplication) else $error("Data duplication detected!");
+    `endif
+
+endmodule
+
+
